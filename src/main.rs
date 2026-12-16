@@ -466,7 +466,7 @@ impl PdfViewerApp {
         }
     }
 
-    fn show_thumbnail_panel(&mut self, ctx: &egui::Context) {
+    fn show_thumbnail_panel(&mut self, ui: &mut egui::Ui) {
         let Some((page_count, current_page)) = self
             .document
             .as_ref()
@@ -475,12 +475,12 @@ impl PdfViewerApp {
             return;
         };
 
-        egui::SidePanel::left("page_previews")
+        egui::Panel::left("page_previews")
             .resizable(true)
-            .default_width(THUMBNAIL_PANEL_DEFAULT_WIDTH)
-            .min_width(THUMBNAIL_PANEL_MIN_WIDTH)
-            .max_width(THUMBNAIL_PANEL_MAX_WIDTH)
-            .show(ctx, |ui| {
+            .default_size(THUMBNAIL_PANEL_DEFAULT_WIDTH)
+            .min_size(THUMBNAIL_PANEL_MIN_WIDTH)
+            .max_size(THUMBNAIL_PANEL_MAX_WIDTH)
+            .show(ui, |ui| {
                 ui.heading("Pages");
                 ui.separator();
 
@@ -551,7 +551,7 @@ impl PdfViewerApp {
                         ui.painter().rect_filled(thumb_box, 2.0, Color32::WHITE);
 
                         if let Some(texture) = texture {
-                            let size = texture.size_vec2() / ppp;
+                            let size = texture.resolution_vec2() / ppp;
                             let scale =
                                 (thumb_box.width() / size.x).min(thumb_box.height() / size.y);
                             let display_size = size * scale;
@@ -585,7 +585,7 @@ impl PdfViewerApp {
                         );
 
                         if !rendered_one && needs_render {
-                            self.render_missing_thumbnail(ctx, page_index);
+                            self.render_missing_thumbnail(ui.ctx(), page_index);
                             rendered_one = true;
                         }
                     }
@@ -928,7 +928,10 @@ fn text_width(ui: &egui::Ui, text: &str) -> f32 {
         egui::TextStyle::Button.resolve(ui.style()),
         egui::Color32::WHITE,
     );
-    ui.fonts(|fonts| fonts.layout_job(job)).rect.width()
+    ui.ctx()
+        .fonts_mut(|fonts| fonts.layout_job(job))
+        .rect
+        .width()
 }
 
 fn truncate_to_width(ui: &egui::Ui, text: &str, max_width: f32) -> String {
@@ -1034,7 +1037,8 @@ fn decode_os_string(value: &str) -> Option<OsString> {
 }
 
 impl eframe::App for PdfViewerApp {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
         let mut open = false;
         let mut print = false;
         let mut next = false;
@@ -1100,12 +1104,12 @@ impl eframe::App for PdfViewerApp {
             self.fit_mode = FitMode::Manual;
         }
 
-        egui::TopBottomPanel::top("menu_bar").show(ctx, |ui| {
-            egui::menu::bar(ui, |ui| {
+        egui::Panel::top("menu_bar").show(ui, |ui| {
+            egui::MenuBar::new().ui(ui, |ui| {
                 ui.menu_button("File", |ui| {
                     if ui.button("Open PDF…").clicked() {
                         self.open_dialog();
-                        ui.close_menu();
+                        ui.close();
                     }
                     let recent_files = self.recent_files.clone();
                     let labels = recent_files
@@ -1140,26 +1144,26 @@ impl eframe::App for PdfViewerApp {
                     });
                     if let Some(path) = selected_path {
                         self.open_path(&path);
-                        ui.close_menu();
+                        ui.close();
                     }
                     if clear_recent {
                         self.recent_files.clear();
-                        ui.close_menu();
+                        ui.close();
                     }
                     ui.separator();
                     if ui.button("Print…").clicked() {
                         self.open_print_dialog();
-                        ui.close_menu();
+                        ui.close();
                     }
                     ui.separator();
                     if ui.button("Settings").clicked() {
                         self.show_settings = true;
-                        ui.close_menu();
+                        ui.close();
                     }
                     ui.separator();
                     if ui.button("Exit").clicked() {
                         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                        ui.close_menu();
+                        ui.close();
                     }
                 });
 
@@ -1172,18 +1176,18 @@ impl eframe::App for PdfViewerApp {
                         } else {
                             self.show_license_list = true;
                         }
-                        ui.close_menu();
+                        ui.close();
                     }
                     ui.separator();
                     if ui.button("About").clicked() {
                         self.show_about = true;
-                        ui.close_menu();
+                        ui.close();
                     }
                 });
             });
         });
 
-        egui::TopBottomPanel::top("toolbar").show(ctx, |ui| {
+        egui::Panel::top("toolbar").show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
                 if ui.button("Open…").clicked() {
                     self.open_dialog();
@@ -1283,13 +1287,13 @@ impl eframe::App for PdfViewerApp {
             });
         });
 
-        egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
+        egui::Panel::bottom("status").show(ui, |ui| {
             ui.label(&self.status);
         });
 
-        self.show_thumbnail_panel(ctx);
+        self.show_thumbnail_panel(ui);
 
-        egui::CentralPanel::default().show(ctx, |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
             let available = ui.available_size();
             if self.document.is_none() {
                 ui.centered_and_justified(|ui| {
@@ -1299,7 +1303,7 @@ impl eframe::App for PdfViewerApp {
             }
 
             self.ensure_texture(
-                ctx,
+                &ctx,
                 (available.x - 20.0).max(100.0),
                 (available.y - 20.0).max(100.0),
             );
@@ -1310,7 +1314,7 @@ impl eframe::App for PdfViewerApp {
                 .and_then(|d| d.texture.as_ref())
                 .cloned();
             if let Some(texture) = tex {
-                let size = texture.size_vec2();
+                let size = texture.resolution_vec2();
                 let ppp = ctx.pixels_per_point();
                 let display_size = Vec2::new(size.x / ppp, size.y / ppp);
                 let mut scroll_area = egui::ScrollArea::both()
@@ -1342,15 +1346,15 @@ impl eframe::App for PdfViewerApp {
                     response
                 });
 
-                let wheel_delta = ctx.input(|i| i.raw_scroll_delta.y);
+                let wheel_delta = ctx.input(|i| i.smooth_scroll_delta.y);
                 let command_held = ctx.input(|i| i.modifiers.command);
                 let can_change_page = self
                     .last_wheel_page_change
                     .is_none_or(|last| last.elapsed() >= WHEEL_PAGE_CHANGE_COOLDOWN);
                 if can_change_page && wheel_delta != 0.0 && !command_held && scroll.inner.hovered() {
                     let max_offset = scroll.content_size.y - scroll.inner_rect.height();
-                    let at_top = scroll.state.offset.y <= 0.5;
-                    let at_bottom = scroll.state.offset.y >= max_offset - 0.5;
+                    let at_top = scroll.state.clamped_offset().y <= 0.5;
+                    let at_bottom = scroll.state.clamped_offset().y >= max_offset - 0.5;
                     if let Some(doc) = &self.document {
                         let current_page = doc.current_page;
                         let page_count = doc.page_count;
@@ -1385,7 +1389,7 @@ impl eframe::App for PdfViewerApp {
                 .collapsible(false)
                 .resizable(false)
                 .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-                .show(ctx, |ui| {
+                .show(&ctx, |ui| {
                     ui.vertical_centered(|ui| {
                         ui.heading("PDF Viewer");
                         ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
@@ -1412,7 +1416,7 @@ impl eframe::App for PdfViewerApp {
                 .resizable(false)
                 .default_size([420.0, 250.0])
                 .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-                .show(ctx, |ui| {
+                .show(&ctx, |ui| {
                     ui.heading("Recent files");
                     ui.add_space(8.0);
                     ui.label("Number of recent files to remember:");
@@ -1441,9 +1445,9 @@ impl eframe::App for PdfViewerApp {
             }
         }
 
-        self.show_print_dialog(ctx);
+        self.show_print_dialog(&ctx);
 
-        self.show_license_windows(ctx);
+        self.show_license_windows(&ctx);
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {

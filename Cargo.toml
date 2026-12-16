@@ -6,10 +6,10 @@ description = "A simple cross-platform PDF viewer"
 license = "MIT"
 
 [dependencies]
-eframe = { version = "0.31", default-features = true, features = ["persistence"] }
-egui = "0.31"
+eframe = { version = "0.38", default-features = true, features = ["persistence"] }
+egui = "0.38"
 pdfium-render = { version = "0.8", features = ["image"] }
-rfd = "0.15"
+rfd = "0.18"
 image = { version = "0.25", default-features = false, features = ["png"] }
 env_logger = "0.11"
 

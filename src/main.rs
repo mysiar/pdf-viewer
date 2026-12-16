@@ -5,7 +5,7 @@ use egui::{Color32, ColorImage, TextureHandle, TextureOptions, Vec2};
 use pdfium_render::prelude::*;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 #[cfg(any(unix, windows))]
@@ -24,7 +24,7 @@ const SCROLL_TO_BOTTOM_OFFSET: f32 = 1.0e6;
 const THUMBNAIL_PANEL_DEFAULT_WIDTH: f32 = 240.0;
 const THUMBNAIL_PANEL_MIN_WIDTH: f32 = 220.0;
 const THUMBNAIL_PANEL_MAX_WIDTH: f32 = 360.0;
-const DEFAULT_THUMBNAIL_ASPECT: f32 = 0.7071;
+const DEFAULT_THUMBNAIL_ASPECT: f32 = std::f32::consts::FRAC_1_SQRT_2;
 const THUMBNAIL_WIDTH: f32 = 180.0;
 const THUMBNAIL_MAX_HEIGHT: f32 = 260.0;
 const THUMBNAIL_LABEL_SPACE: f32 = 22.0;
@@ -140,7 +140,7 @@ struct PdfDocumentState {
 }
 
 struct PdfViewerApp {
-    pdfium: Arc<Pdfium>,
+    pdfium: Rc<Pdfium>,
     document: Option<PdfDocumentState>,
     status: String,
     recent_files: Vec<PathBuf>,
@@ -171,7 +171,7 @@ impl PdfViewerApp {
     ) -> Self {
         let (pdfium, status) = load_pdfium();
         let mut app = Self {
-            pdfium: Arc::new(pdfium),
+            pdfium: Rc::new(pdfium),
             document: None,
             status,
             recent_files,
@@ -958,11 +958,11 @@ fn encode_hex(bytes: &[u8]) -> String {
 
 fn decode_hex(value: &str) -> Option<Vec<u8>> {
     let bytes = value.as_bytes();
-    if bytes.len() % 2 != 0 {
+    if !bytes.len().is_multiple_of(2) {
         return None;
     }
     let mut decoded = Vec::with_capacity(bytes.len() / 2);
-    for pair in bytes.chunks_exact(2) {
+    for pair in bytes.as_chunks::<2>().0 {
         let high = (pair[0] as char).to_digit(16)?;
         let low = (pair[1] as char).to_digit(16)?;
         decoded.push(((high << 4) | low) as u8);
@@ -1346,7 +1346,7 @@ impl eframe::App for PdfViewerApp {
                 let command_held = ctx.input(|i| i.modifiers.command);
                 let can_change_page = self
                     .last_wheel_page_change
-                    .map_or(true, |last| last.elapsed() >= WHEEL_PAGE_CHANGE_COOLDOWN);
+                    .is_none_or(|last| last.elapsed() >= WHEEL_PAGE_CHANGE_COOLDOWN);
                 if can_change_page && wheel_delta != 0.0 && !command_held && scroll.inner.hovered() {
                     let max_offset = scroll.content_size.y - scroll.inner_rect.height();
                     let at_top = scroll.state.offset.y <= 0.5;
@@ -1636,6 +1636,7 @@ fn thumbnail_row_height(aspect: f32) -> f32 {
     thumbnail_size(aspect).y + THUMBNAIL_LABEL_SPACE + THUMBNAIL_GAP * 2.0
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_page_image(
     pdfium: &Pdfium,
     bytes: &[u8],

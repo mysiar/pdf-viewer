@@ -1,0 +1,95 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build (${{ matrix.artifact }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            artifact: pdf-viewer-linux-x64
+            pdfium: pdfium-linux-x64
+          - os: macos-latest
+            artifact: pdf-viewer-macos-arm64
+            pdfium: pdfium-mac-arm64
+          - os: macos-15-intel
+            artifact: pdf-viewer-macos-x64
+            pdfium: pdfium-mac-x64
+          - os: windows-latest
+            artifact: pdf-viewer-windows-x64
+            pdfium: pdfium-win-x64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config libclang-dev libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev libxrandr-dev libxi-dev libgl1-mesa-dev libegl1-mesa-dev libfontconfig1-dev
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release --locked
+      - name: Determine version
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF_NAME" == v* ]]; then
+            version="${GITHUB_REF_NAME#v}"
+          else
+            version=$(grep -m1 '^version' Cargo.toml | cut -d '"' -f2)
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - name: Package
+        shell: bash
+        run: |
+          curl -L -o pdfium.tgz "https://github.com/bblanchon/pdfium-binaries/releases/latest/download/${{ matrix.pdfium }}.tgz"
+          tar -xzf pdfium.tgz --exclude LICENSE
+          pkg="${{ matrix.artifact }}-$VERSION"
+          mkdir -p "dist/$pkg"
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            cp target/release/pdf-viewer.exe "dist/$pkg/"
+            cp bin/pdfium.dll "dist/$pkg/"
+          else
+            cp target/release/pdf-viewer "dist/$pkg/"
+            if [[ -f lib/libpdfium.so ]]; then
+              cp lib/libpdfium.so "dist/$pkg/"
+            else
+              cp lib/libpdfium.dylib "dist/$pkg/"
+            fi
+          fi
+          cp -r licenses README.md CHANGELOG.md "dist/$pkg/"
+          tar -czf "$pkg.tar.gz" -C dist "$pkg"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.artifact }}
+          path: "*.tar.gz"
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v3
+        with:
+          files: dist/*.tar.gz
+          generate_release_notes: true
+          prerelease: ${{ contains(github.ref_name, 'rc') }}

@@ -5,6 +5,21 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.1] - 2026-12-16
+
+### Added
+
+- GitHub Actions CI: `cargo fmt --check`, `cargo clippy -D warnings`, and release build + tests on Linux, macOS, and Windows
+- GitHub Actions release workflow: builds and packages binaries with Pdfium and licenses for all platforms on `v*` tags, publishes a GitHub release
+- GitHub Actions audit workflow: `cargo-deny` (advisories + licenses) on changes and weekly
+- GitHub Actions typos workflow
+- Dependabot updates for Cargo dependencies and GitHub Actions
+- `deny.toml` and `_typos.toml` configuration files
+
+### Changed
+
+- Codebase is now Clippy-clean with `-D warnings`: `Arc<Pdfium>` replaced by `Rc<Pdfium>`, `chunks_exact` by `as_chunks`, `map_or(true, ..)` by `is_none_or(..)`, and the thumbnail aspect constant uses `std::f32::consts::FRAC_1_SQRT_2`
+
 ## [1.0.0] - 2026-12-16
 
 ### Added

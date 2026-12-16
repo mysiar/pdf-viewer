@@ -1,0 +1,2 @@
+[files]
+extend-exclude = ["licenses/", "target/", "Cargo.lock", "include/"]

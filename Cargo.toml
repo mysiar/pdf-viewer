@@ -1,0 +1,19 @@
+[package]
+name = "pdf-viewer"
+version = "1.0.0"
+edition = "2021"
+description = "A simple cross-platform PDF viewer"
+license = "MIT"
+
+[dependencies]
+eframe = { version = "0.31", default-features = true, features = ["persistence"] }
+egui = "0.31"
+pdfium-render = { version = "0.8", features = ["image"] }
+rfd = "0.15"
+image = { version = "0.25", default-features = false, features = ["png"] }
+env_logger = "0.11"
+
+[profile.release]
+lto = "thin"
+strip = true
+codegen-units = 1

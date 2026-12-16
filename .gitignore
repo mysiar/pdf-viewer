@@ -1,0 +1,7 @@
+/target
+/pdfium.tgz
+/lib
+/bin
+/include
+/args.gn
+/VERSION

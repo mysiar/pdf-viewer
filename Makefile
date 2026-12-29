@@ -1,5 +1,5 @@
 # pdf-viewer Makefile
-# Cross-platform Rust PDF viewer (Linux / macOS / Windows)
+# Cross-platform Rust PDF viewer with basic editing (Linux / macOS / Windows)
 #
 # Typical Linux setup:
 #   make deps-ubuntu

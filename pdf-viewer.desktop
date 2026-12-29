@@ -2,11 +2,11 @@
 Type=Application
 Name=PDF Viewer
 GenericName=PDF Viewer
-Comment=Simple cross-platform PDF viewer
+Comment=Simple cross-platform PDF viewer with basic editing
 Exec=pdf-viewer %f
 TryExec=pdf-viewer
 Icon=application-pdf
 Terminal=false
 Categories=Office;Viewer;
 MimeType=application/pdf;
-Keywords=pdf;viewer;document;
+Keywords=pdf;viewer;editor;document;pages;merge;rotate;

@@ -1,8 +1,13 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod edit;
+mod pdf_ops;
+
+use edit::{EditState, History};
 use eframe::egui;
 use egui::{Color32, ColorImage, TextureHandle, TextureOptions, Vec2};
 use pdfium_render::prelude::*;
+use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -120,12 +125,15 @@ impl Default for PrintState {
     }
 }
 
+#[derive(Clone, Default)]
 struct ThumbnailState {
     texture: Option<TextureHandle>,
     failed: bool,
 }
 
 struct PdfDocumentState {
+    /// `None` for a new document that was never saved.
+    path: Option<PathBuf>,
     name: String,
     page_count: u16,
     current_page: u16,
@@ -137,6 +145,11 @@ struct PdfDocumentState {
     page_aspects: Vec<f32>,
     thumbnails: Vec<ThumbnailState>,
     bytes: Vec<u8>,
+    history: History,
+    /// Selected pages. Always contains `current_page`.
+    selection: BTreeSet<u16>,
+    /// Where a Shift+click range starts.
+    selection_anchor: u16,
 }
 
 struct PdfViewerApp {
@@ -159,6 +172,7 @@ struct PdfViewerApp {
     pending_page_scroll: Option<f32>,
     pending_thumbnail_scroll: Option<f32>,
     last_wheel_page_change: Option<Instant>,
+    edit: EditState,
 }
 
 impl PdfViewerApp {
@@ -190,6 +204,7 @@ impl PdfViewerApp {
             pending_page_scroll: None,
             pending_thumbnail_scroll: None,
             last_wheel_page_change: None,
+            edit: EditState::default(),
         };
         if let Some(path) = initial_path {
             app.open_path(&path);
@@ -239,76 +254,27 @@ impl PdfViewerApp {
             }
         }
         if let Some(path) = dialog.pick_file() {
-            self.open_path(&path);
+            self.request_open(path);
         }
     }
 
     fn open_path(&mut self, path: &Path) {
         match std::fs::read(path) {
             Ok(bytes) => {
-                let (page_count, page_aspects, open_err) = {
-                    let load = self.pdfium.load_pdf_from_byte_slice(&bytes, None);
-                    match load {
-                        Ok(doc) => {
-                            let page_count = doc.pages().len();
-                            let page_aspects = (0..page_count)
-                                .map(|index| {
-                                    doc.pages()
-                                        .get(index)
-                                        .ok()
-                                        .map(|page| {
-                                            let width = page.width().value;
-                                            let height = page.height().value;
-                                            if width > 0.0 && height > 0.0 {
-                                                width / height
-                                            } else {
-                                                DEFAULT_THUMBNAIL_ASPECT
-                                            }
-                                        })
-                                        .unwrap_or(DEFAULT_THUMBNAIL_ASPECT)
-                                })
-                                .collect();
-                            (page_count, page_aspects, None)
-                        }
-                        Err(e) => (0, Vec::new(), Some(e.to_string())),
+                let page_aspects = match pdf_ops::page_aspects(&self.pdfium, &bytes) {
+                    Ok(page_aspects) => page_aspects,
+                    Err(e) => {
+                        self.status = format!("Failed to open {}: {e}", path.display());
+                        self.document = None;
+                        self.pending_thumbnail_scroll = None;
+                        return;
                     }
                 };
-
-                if let Some(e) = open_err {
-                    self.status = format!("Failed to open {}: {e}", path.display());
-                    self.document = None;
-                    self.pending_thumbnail_scroll = None;
-                    return;
-                }
-
-                let name = path
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| path.display().to_string());
-                self.status = format!("Loaded {name} ({page_count} pages)");
+                let name = file_display_name(path);
+                self.status = format!("Loaded {name} ({} pages)", page_aspects.len());
                 self.add_recent_file(path);
                 self.note_opened_path(path);
-                self.page_input = "1".to_owned();
-                self.pending_page_scroll = None;
-                self.pending_thumbnail_scroll = Some(0.0);
-                self.document = Some(PdfDocumentState {
-                    name,
-                    page_count,
-                    current_page: 0,
-                    texture: None,
-                    rendered_page: None,
-                    rendered_zoom: self.zoom,
-                    rendered_fit: self.fit_mode,
-                    rendered_width: 0,
-                    page_aspects,
-                    thumbnails: (0..usize::from(page_count))
-                        .map(|_| ThumbnailState {
-                            texture: None,
-                            failed: false,
-                        })
-                        .collect(),
-                    bytes,
-                });
+                self.show_document(Some(absolute_path(path)), name, bytes, page_aspects);
             }
             Err(e) => {
                 self.status = format!("Failed to read {}: {e}", path.display());
@@ -316,6 +282,35 @@ impl PdfViewerApp {
                 self.pending_thumbnail_scroll = None;
             }
         }
+    }
+
+    fn show_document(
+        &mut self,
+        path: Option<PathBuf>,
+        name: String,
+        bytes: Vec<u8>,
+        page_aspects: Vec<f32>,
+    ) {
+        self.page_input = "1".to_owned();
+        self.pending_page_scroll = None;
+        self.pending_thumbnail_scroll = Some(0.0);
+        self.document = Some(PdfDocumentState {
+            history: History::new(path.is_some()),
+            path,
+            name,
+            page_count: page_aspects.len() as u16,
+            current_page: 0,
+            texture: None,
+            rendered_page: None,
+            rendered_zoom: self.zoom,
+            rendered_fit: self.fit_mode,
+            rendered_width: 0,
+            thumbnails: vec![ThumbnailState::default(); page_aspects.len()],
+            page_aspects,
+            bytes,
+            selection: BTreeSet::from([0]),
+            selection_anchor: 0,
+        });
     }
 
     fn set_page(&mut self, page: u16) {
@@ -330,7 +325,16 @@ impl PdfViewerApp {
         if doc.current_page != page {
             doc.current_page = page;
         }
+        doc.selection = BTreeSet::from([page]);
+        doc.selection_anchor = page;
         self.page_input = (doc.current_page + 1).to_string();
+        self.scroll_previews_to_current_page();
+    }
+
+    fn scroll_previews_to_current_page(&mut self) {
+        let Some(doc) = &self.document else {
+            return;
+        };
         let offset: f32 = doc
             .page_aspects
             .iter()
@@ -496,6 +500,7 @@ impl PdfViewerApp {
                 let ppp = ui.ctx().pixels_per_point();
 
                 scroll_area.show(ui, |ui| {
+                    let mut rows = Vec::new();
                     for page_index in 0..usize::from(page_count) {
                         let aspect = self
                             .document
@@ -509,12 +514,23 @@ impl PdfViewerApp {
                                 egui::Sense::hover(),
                             )
                             .0;
+                        rows.push(row_rect.y_range());
                         if !ui.is_rect_visible(row_rect) {
                             continue;
                         }
 
                         let cell_rect = row_rect.shrink(THUMBNAIL_GAP);
-                        let response = ui.allocate_rect(cell_rect, egui::Sense::click());
+                        let response = ui.allocate_rect(
+                            cell_rect,
+                            if self.edit.enabled {
+                                egui::Sense::click_and_drag()
+                            } else {
+                                egui::Sense::click()
+                            },
+                        );
+                        if response.drag_started_by(egui::PointerButton::Primary) {
+                            self.start_page_drag(page_index as u16);
+                        }
                         if response.clicked() {
                             selected_page = Some(page_index as u16);
                         }
@@ -529,13 +545,19 @@ impl PdfViewerApp {
                             .map(|thumbnail| (thumbnail.texture.clone(), thumbnail.failed))
                             .unwrap_or((None, false));
                         let needs_render = texture.is_none() && !failed;
-                        let selected = page_index as u16 == current_page;
+                        let is_current = page_index as u16 == current_page;
+                        let selected = self
+                            .document
+                            .as_ref()
+                            .is_some_and(|doc| doc.selection.contains(&(page_index as u16)));
                         let fill = if selected {
                             ui.visuals().selection.bg_fill
                         } else {
                             ui.visuals().faint_bg_color
                         };
-                        let stroke = if selected {
+                        let stroke = if is_current {
+                            egui::Stroke::new(2.5, ui.visuals().selection.stroke.color)
+                        } else if selected {
                             ui.visuals().selection.stroke
                         } else {
                             ui.visuals().widgets.noninteractive.bg_stroke
@@ -589,10 +611,12 @@ impl PdfViewerApp {
                             rendered_one = true;
                         }
                     }
+                    self.update_page_drag(ui, &rows);
                 });
 
                 if let Some(page) = selected_page {
-                    self.set_page(page);
+                    let modifiers = ui.input(|i| i.modifiers);
+                    self.click_thumbnail(page, modifiers);
                 }
             });
     }
@@ -621,21 +645,7 @@ impl PdfViewerApp {
         let Some(range) = range else {
             return Ok(doc.bytes.clone());
         };
-        let source = self
-            .pdfium
-            .load_pdf_from_byte_slice(&doc.bytes, None)
-            .map_err(|e| format!("PDF error: {e}"))?;
-        let mut target = self
-            .pdfium
-            .create_new_pdf()
-            .map_err(|e| format!("PDF error: {e}"))?;
-        target
-            .pages_mut()
-            .copy_pages_from_document(&source, range, 0)
-            .map_err(|e| format!("PDF error: {e}"))?;
-        target
-            .save_to_bytes()
-            .map_err(|e| format!("PDF error: {e}"))
+        pdf_ops::extract_pages(&self.pdfium, &doc.bytes, range)
     }
 
     fn submit_print_job(&mut self) -> Result<String, String> {
@@ -883,6 +893,12 @@ fn absolute_path(path: &Path) -> PathBuf {
         .unwrap_or_else(|_| path.to_path_buf())
 }
 
+fn file_display_name(path: &Path) -> String {
+    path.file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.display().to_string())
+}
+
 fn encode_recent_files(paths: &[PathBuf]) -> String {
     paths
         .iter()
@@ -1046,8 +1062,33 @@ impl eframe::App for PdfViewerApp {
         let mut zoom_in = false;
         let mut zoom_out = false;
         let mut zoom_reset = false;
+        let mut save = false;
+        let mut undo = false;
+        let mut redo = false;
+        let mut delete = false;
 
+        self.guard_close(&ctx);
+
+        let dialog_open = self.edit.dialog.is_some();
+        let typing = ctx.text_edit_focused();
         ctx.input(|i| {
+            // Shortcuts must not change the document behind a modal dialog.
+            if dialog_open {
+                return;
+            }
+            if i.modifiers.command && i.key_pressed(egui::Key::S) {
+                save = true;
+            }
+            if !typing && i.modifiers.command && i.key_pressed(egui::Key::Z) {
+                undo = !i.modifiers.shift;
+                redo = i.modifiers.shift;
+            }
+            if !typing && i.modifiers.command && i.key_pressed(egui::Key::Y) {
+                redo = true;
+            }
+            if !typing && i.key_pressed(egui::Key::Delete) {
+                delete = true;
+            }
             if i.key_pressed(egui::Key::ArrowRight) || i.key_pressed(egui::Key::PageDown) {
                 next = true;
             }
@@ -1079,6 +1120,18 @@ impl eframe::App for PdfViewerApp {
         if print {
             self.open_print_dialog();
         }
+        if save {
+            self.request_save();
+        }
+        if undo {
+            self.undo();
+        }
+        if redo {
+            self.redo();
+        }
+        if delete && !self.show_print {
+            self.request_delete_pages();
+        }
         if next {
             if let Some(doc) = &self.document {
                 let p = doc.current_page.saturating_add(1);
@@ -1109,6 +1162,10 @@ impl eframe::App for PdfViewerApp {
                 ui.menu_button("File", |ui| {
                     if ui.button("Open PDF…").clicked() {
                         self.open_dialog();
+                        ui.close();
+                    }
+                    if ui.button("New PDF from images…").clicked() {
+                        self.request_new_from_images();
                         ui.close();
                     }
                     let recent_files = self.recent_files.clone();
@@ -1143,7 +1200,7 @@ impl eframe::App for PdfViewerApp {
                         }
                     });
                     if let Some(path) = selected_path {
-                        self.open_path(&path);
+                        self.request_open(path);
                         ui.close();
                     }
                     if clear_recent {
@@ -1151,6 +1208,13 @@ impl eframe::App for PdfViewerApp {
                         ui.close();
                     }
                     ui.separator();
+                    if ui
+                        .add_enabled(self.has_unsaved_changes(), egui::Button::new("Save…"))
+                        .clicked()
+                    {
+                        self.request_save();
+                        ui.close();
+                    }
                     if ui.button("Print…").clicked() {
                         self.open_print_dialog();
                         ui.close();
@@ -1165,6 +1229,10 @@ impl eframe::App for PdfViewerApp {
                         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                         ui.close();
                     }
+                });
+
+                ui.menu_button("Edit", |ui| {
+                    self.show_edit_menu(ui);
                 });
 
                 ui.menu_button("Help", |ui| {
@@ -1284,6 +1352,8 @@ impl eframe::App for PdfViewerApp {
                     self.zoom = (self.zoom * 1.1).min(8.0);
                     self.fit_mode = FitMode::Manual;
                 }
+
+                self.show_edit_toolbar(ui);
             });
         });
 
@@ -1392,9 +1462,10 @@ impl eframe::App for PdfViewerApp {
                 .show(&ctx, |ui| {
                     ui.vertical_centered(|ui| {
                         ui.heading("PDF Viewer");
+                        ui.label(env!("CARGO_PKG_DESCRIPTION"));
                         ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
                         ui.add_space(8.0);
-                        ui.label("App is written by OpenCode, driven by Piotr");
+                        ui.label("App is written by OpenCode and Claude, driven by Piotr");
                         ui.add_space(12.0);
                     });
                     if ui.button("OK").clicked() {
@@ -1448,6 +1519,8 @@ impl eframe::App for PdfViewerApp {
         self.show_print_dialog(&ctx);
 
         self.show_license_windows(&ctx);
+
+        self.show_edit_dialogs(&ctx);
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {

@@ -1,6 +1,6 @@
 # pdf-viewer
 
-Simple cross-platform PDF viewer written in Rust (`eframe/egui` + `pdfium-render`).
+Simple cross-platform PDF viewer with basic editing, written in Rust (`eframe/egui` + `pdfium-render`).
 
 ## Features
 
@@ -8,7 +8,23 @@ Simple cross-platform PDF viewer written in Rust (`eframe/egui` + `pdfium-render
 - Previous/next page, page jump
 - Fit width / fit page / manual zoom
 - Keyboard: Left/Right or PageUp/PageDown, `Ctrl/Cmd +/-/0`
+- Create a PDF from JPEG and PNG images (`File` → `New PDF from images…`)
+- Edit pages, see [Editing](#editing)
 - Runs on Linux, macOS, and Windows (same codebase)
+
+## Editing
+
+Turn on `Edit` → `Edit mode`, then select pages in the preview panel: click for one page, `Shift`+click for a range, `Ctrl/Cmd`+click to add or remove single pages.
+
+- Delete, rotate, or duplicate the selected pages
+- Drag previews to reorder pages (`Escape` cancels)
+- Insert another PDF, images (JPEG, PNG), or a blank page
+- Extract the selected pages to a separate PDF
+- Undo and redo multiple steps
+
+The file on disk does not change until you save. Saving asks whether to overwrite the file or save under a new name.
+
+Shortcuts: `Delete`, undo `Ctrl/Cmd+Z`, redo `Ctrl/Cmd+Shift+Z` or `Ctrl/Cmd+Y`, save `Ctrl/Cmd+S`.
 
 ## Quick start (Linux x64)
 
@@ -187,6 +203,8 @@ make run-pdf PDF=/path/to/file.pdf # same, explicit target
 ├── lib/                        # libpdfium.so (extracted Pdfium package)
 ├── licenses/                   # Pdfium + third-party license texts
 └── src
+    ├── edit.rs                 # edit mode: selection, undo/redo, saving, dialogs
+    ├── pdf_ops.rs              # PDF page operations
     └── main.rs
 ```
 
@@ -196,9 +214,12 @@ The app shows all bundled license texts in its "Third-Party Library Licenses" wi
 
 - Single-page view (no continuous scroll yet)
 - Re-reads file bytes on render (fine for typical PDFs; can be optimized)
+- Editing works on whole pages: page text and form fields cannot be edited
+- Form fields, bookmarks, and links may not carry over to inserted, duplicated, or extracted pages
+- Editing a digitally signed PDF invalidates its signatures
 - No text search / annotations / bookmarks
 - For a fully self-contained binary, switch to pdfium static linking (requires building/linking Pdfium per platform) or bundle the dynamic lib in your release package
 
 ## Credits
 
-This application was written by [OpenCode](https://opencode.ai/), an AI coding agent, following prompts given through the command line interface.
+This application was written by [OpenCode](https://opencode.ai/), an AI coding agent, following prompts given through the command line interface. From version 1.1.0 it is also written by Claude, using [Claude Code](https://claude.com/claude-code).
